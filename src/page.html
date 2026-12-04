@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Library Desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f0;color:#192e28;font:16px/1.55 system-ui,sans-serif}main{max-width:720px;margin:auto;padding:26px 16px 72px}h1{font:600 34px/1.25 Georgia,serif;margin:2px 0}header{padding:18px 0}header p{margin:5px 0;color:#496657}nav,.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}button,.pick{border:1px solid #799087;background:white;color:#174a39;border-radius:9px;padding:9px 14px;font:inherit;cursor:pointer;min-height:44px}button.primary,button[aria-current=true]{background:#174a39;color:white;border-color:#174a39}button:disabled{opacity:.5}section,.card{background:white;border:1px solid #d4ded6;border-radius:12px;padding:16px;margin-top:14px}.card{padding:12px}.card button{margin-top:6px}h2,h3{margin:0 0 8px}h2{font-size:22px}h3{font-size:18px}input,select{display:block;width:100%;font:inherit;padding:10px;border:1px solid #aabbb0;border-radius:7px;background:white;color:#162921}label{display:block;margin:10px 0 4px}input[type=checkbox]{display:inline;width:auto}input[type=file]{max-width:100%}small,.muted{color:#465e50}p{margin:7px 0}#msg{font-weight:600;overflow-wrap:anywhere;min-height:1.5em;margin:12px 0}img{max-width:150px;max-height:200px;border-radius:6px}form button{margin-top:10px}summary{cursor:pointer}#items{overflow-wrap:anywhere}[hidden]{display:none!important}
+header{padding:22px 0 24px;border-top:5px solid #20483e}header p{font-size:.9rem;letter-spacing:.09em;text-transform:uppercase;font-weight:600}h1{font-family:'Source Serif 4',Georgia,serif;font-size:clamp(2.9rem,8vw,4.4rem);letter-spacing:-.045em;font-weight:500;color:#183d32}body{background:#f6f7f3;color:#1f332d}main{max-width:800px}section{padding:clamp(18px,4vw,32px);border-radius:8px;box-shadow:0 3px 12px #192e2806}label{font-weight:550}form>button{margin-right:.25rem}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #c89957;outline-offset:2px}footer{color:#586b60;font-size:.9rem;margin:22px 2px}#msg:empty{min-height:0}#items:empty{min-height:32px}.card{border-left:4px solid #768e77}#items>p:only-child{background:#f3f6ef;padding:18px;border-radius:5px}#barcodePick,#photoPick{margin-top:16px}nav button:last-child{margin-left:auto}input,select{min-height:44px}
+</style></head><body><main>
+<header><form style="float:right" action="/logout" method="post"><button>Sign out</button></form><p id="libName">Shared shelf</p><h1>Library Desk</h1></header>
+<nav><button id="shelfTab" aria-current="true">Browse shelf</button><button id="addTab">Add a book</button><button id="reload">Refresh</button></nav>
+<p id="msg" role="status" aria-live="polite"></p>
+<section id="browse"><h2>Shelf and loans</h2><label for="q">Search by title, author, ISBN, or copy ID</label><input id="q" type="search"><label for="filter">Show</label><select id="filter"><option>All copies</option><option>On shelf</option><option>On loan</option><option>Borrowed</option><option>Overdue or due within 7 days</option></select><div id="items"></div></section>
+<section id="add" hidden><h2>Add a book</h2><form id="addForm">
+<button type="button" id="barcodePick">Scan an ISBN barcode</button><input hidden id="barcode" aria-label="Scan an ISBN barcode" type="file" accept="image/*" capture="environment">
+<label for="isbn">ISBN (optional)</label><input id="isbn" maxlength="25" placeholder="978…"><button id="lookup" type="button">Look up ISBN</button>
+<button type="button" id="photoPick">Choose a cover photo</button><input hidden id="photo" aria-label="Choose a cover photo" type="file" accept="image/*" capture="environment"><img id="thumb" hidden alt="Cover preview">
+<label for="lang">Language on the cover</label><select id="lang"><option value="chi_sim+eng">Simplified Chinese and English</option><option value="jpn+eng">Japanese and English</option><option value="chi_tra+eng">Traditional Chinese and English</option><option value="eng">English</option></select>
+<button type="button" id="ocr">Read cover text</button><div id="lines"></div>
+<label for="title">Title (required)</label><input id="title" required maxlength="220"><label for="author">Author</label><input id="author" maxlength="180"><label for="place">Shelf location</label><input id="place" maxlength="100">
+<label for="owner">Who owns this copy?</label><select id="owner"><option>Team collection</option><option>External lender</option></select>
+<label><input type="checkbox" id="extra"> Add another copy with this ISBN</label><button class="primary">Save copy</button></form></section>
+<section id="detail" hidden><button id="back">Back to shelf</button><div id="info"></div><form id="loanForm"><label for="person" id="personLabel">Name or nickname</label><input id="person" required maxlength="100"><label for="due">Due date (optional)</label><input id="due" type="date"><button class="primary" id="lend">Check out</button></form><button class="primary" id="ret" hidden>Mark as returned</button><h3 style="margin-top:22px">Loan history</h3><div id="history"></div></section>
+<footer><p><a href="/settings/sheets">Google Sheets connection</a></p><span id="syncState" role="status"></span> <button type="button" id="syncBtn" hidden>Retry sync</button></footer></main><script>
+'use strict';
+const $=id=>document.getElementById(id);
+async function rpc(name,...args) {
+  const res=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)});
+  if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Your session expired. Reload the page and sign in.');
+  if(res.status===401){location.assign('/login');throw Error('Please sign in again.')}
+  const body=await res.json();
+  if(!res.ok)throw Error(body.error||'Unable to complete this action.');
+  return body.result;
+}
+let data={books:[],loans:[]}, selected='',openLoan='',mode='browse',picture='',largePhoto=null,requestId='',busy=false;
+const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(4))).map(v=>v.toString(16).padStart(8,'0')).join('');
+function errorText(err) {
+  const message=String(err?.message || err).replace(/^(?:ScriptError: |Exception: )/,'');
+  return /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}\s]/u.test(message) ? 'Could not complete this action. Check your connection and access, then try again.' : message;
+}
+const msg=s=>{$('msg').textContent=s};
+function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
+function show(v){mode=v;for(const x of ['browse','add','detail'])$(x).hidden=x!==v;$('shelfTab').setAttribute('aria-current',String(v!=='add'));$('addTab').setAttribute('aria-current',String(v==='add'))}
+function task(fn){return async e=>{if(e)e.preventDefault();if(busy)return;busy=true;const controls=[...document.querySelectorAll('button,input,select')];controls.forEach(x=>x.disabled=true);try{await fn()}catch(err){msg(errorText(err))}finally{busy=false;controls.forEach(x=>x.disabled=false)}}}
+for (const id of ['barcode','photo']) $(id+'Pick').onclick=()=>$(id).click();
+for (const [id, text] of [['title','Enter a book title.'],['person','Enter a name or nickname.'],['due','Enter a valid due date.']]) {
+  $(id).oninvalid=e=>{ e.preventDefault(); msg(text); $(id).focus(); };
+  $(id).oninput=()=>$(id).setCustomValidity('');
+}
+const active=id=>data.loans.find(l=>l[1]===id&&!l[6]);
+function status(b){const l=active(b[0]);if(l)return l[2]==='Lent'?'On loan':'Borrowed';if(b[5]==='Team collection')return 'On shelf';return data.loans.some(l=>l[1]===b[0])?'Returned to lender':'Ready to borrow'}
+function draw(){
+  const q=$('q').value.trim().toLowerCase(), f=$('filter').value, items=$('items');items.replaceChildren();
+  const limit=new Date();limit.setDate(limit.getDate()+7);
+  const date=[limit.getFullYear(),String(limit.getMonth()+1).padStart(2,'0'),String(limit.getDate()).padStart(2,'0')].join('-');
+  const filtered=data.books.filter(b=>{
+    const l=active(b[0]);return b.slice(0,5).join(' ').toLowerCase().includes(q)&&(f==='All copies'||f===status(b)||(f==='Overdue or due within 7 days'&&l&&l[5]&&l[5]<=date));
+  }).sort((a,b)=>(active(a[0])?.[5]||'9999').localeCompare(active(b[0])?.[5]||'9999'));
+  if(!filtered.length)items.append(el('p',data.books.length?'No books match your search or filter.':'Your shelf is empty. Select “Add a book” to add your first copy.'));
+  for(const b of filtered){const c=el('article','');c.className='card';const l=active(b[0]);c.append(el('h3',b[2]),el('p',[b[3],b[4],b[0]].filter(Boolean).join(' · ')),el('p',[status(b),l?.[3],l?.[5]].filter(Boolean).join(' · ')));const btn=el('button','View copy');btn.onclick=task(()=>details(b));c.append(btn);items.append(c)}
+}
+async function refresh(){data=await rpc('shelf');draw();
+  $('libName').textContent='Library · '+data.library;
+  const sync=data.sync;
+  $('syncState').textContent= !sync.configured ? 'Google Sheets sync is awaiting authorization. Copies and loans are saved on this site.' : sync.pending ? sync.pending+' changes awaiting Google Sheets sync.' : 'Google Sheets is up to date.';
+  $('syncBtn').hidden=!sync.configured||!sync.pending;}
+function dateText(s){return s?new Date(s).toLocaleString('en'):''}
+async function details(b){
+  selected=b[0];requestId=uid();show('detail');msg('');$('loanForm').reset();const l=active(selected);openLoan=l?.[0]||'';
+  const ext=b[5]==='External lender';$('info').replaceChildren(el('h2',b[2]),el('p',[b[3],b[0],b[4],b[1]].filter(Boolean).join(' · ')),el('p',status(b)));
+  $('loanForm').hidden=!!l;$('ret').hidden=!l;$('personLabel').textContent=ext?'Lender name or nickname':'Borrower name or nickname';$('lend').textContent=ext?'Record incoming loan':'Check out';$('ret').textContent=ext?'Mark as returned to lender':'Check in';
+  $('history').replaceChildren();for(const r of data.loans.filter(r=>r[1]===selected).reverse())$('history').append(el('p',[r[2]+' · '+r[3],dateText(r[4]),r[5]?'Due '+r[5]:'',r[6]?'Returned '+dateText(r[6]):'Still on loan'].filter(Boolean).join(' / ')));
+  if(!$('history').childNodes.length)$('history').textContent='No loans recorded for this copy.';
+  const img=await rpc('cover',b[0]);if(img&&img.startsWith('data:image/jpeg;base64,')){const node=new Image();node.src=img;node.alt='Book cover';$('info').append(node)}
+}
+$('q').oninput=draw;$('filter').onchange=draw;
+$('shelfTab').onclick=$('back').onclick=task(async()=>{show('browse');await refresh();msg('')});
+$('addTab').onclick=()=>{if(mode!=='add')requestId=uid();show('add');msg('')};
+$('reload').onclick=task(async()=>{await refresh();show('browse');msg('Shelf refreshed.')});
+$('syncBtn').onclick=task(async()=>{await rpc('sync');await refresh()});
+const getVal=id=>$(id).value.trim();
+$('addForm').onsubmit=task(async()=>{
+  const id=await rpc('save','add',{key:requestId,isbn:getVal('isbn'),title:getVal('title'),author:getVal('author'),place:getVal('place'),owner:getVal('owner'),pic:picture,extra:$('extra').checked});
+  await refresh();$('addForm').reset();largePhoto=null;picture='';$('thumb').hidden=true;$('lines').replaceChildren();await details(data.books.find(b=>b[0]===id));msg('Copy saved to the shared catalog: '+id);
+});
+async function move(action){
+  await rpc('save',action,{key:requestId,id:selected,loan:openLoan,person:getVal('person'),due:getVal('due')});await refresh();await details(data.books.find(b=>b[0]===selected));msg('Loan record saved.');
+}
+$('loanForm').onsubmit=task(()=>move('loan'));$('ret').onclick=task(()=>move('return'));
+async function lookup(){msg('Looking up ISBN…');const book=await rpc('findTitle',getVal('isbn'));if(book){$('title').value=book.title;$('author').value=book.author;msg('Book found. Check the title and author before saving.')}else msg('No match found. Your ISBN is saved in the form. Enter the title and author.')}
+$('lookup').onclick=task(lookup);
+function loadScript(url){return new Promise((yes,no)=>{const s=document.createElement('script');s.src=url;s.onload=yes;s.onerror=()=>{s.remove();no(Error('The scanner could not load. Check your connection or enter the details manually.'))};document.head.append(s)})}
+async function photoCanvas(file,max){
+  if(!file)throw Error('Choose a photo first.');const img=new Image(),url=URL.createObjectURL(file);try{img.src=url;await img.decode();const ratio=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*ratio));c.height=Math.max(1,Math.round(img.height*ratio));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}finally{URL.revokeObjectURL(url)}
+}
+$('photo').onchange=task(async()=>{largePhoto=null;picture='';$('thumb').hidden=true;$('lines').replaceChildren();const f=$('photo').files[0];largePhoto=await photoCanvas(f,1600);const c=await photoCanvas(f,196);picture=c.toDataURL('image/jpeg',0.55);$('thumb').src=picture;$('thumb').hidden=false;msg('Cover added. Select “Read cover text” or enter the title yourself.')});
+$('barcode').onchange=task(async()=>{
+  const c=await photoCanvas($('barcode').files[0],1800);msg('Reading barcode…');let code='';
+  if(window.BarcodeDetector){try{const list=await new BarcodeDetector({formats:['ean_13']}).detect(c);code=list.find(x=>/^97[89]/.test(x.rawValue))?.rawValue||''}catch{}}
+  if(!code){if(!window.ZXingBrowser)await loadScript('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js');try{code=new ZXingBrowser.BrowserMultiFormatReader().decodeFromCanvas(c).getText()}catch{}}
+  if(!/^97[89]\d{10}$/.test(code))throw Error('No ISBN detected. Photograph the full barcode starting with 978 or 979, or type the number.');
+  $('isbn').value=code;await lookup();
+});
+$('ocr').onclick=task(async()=>{
+  if(!largePhoto)throw Error('Choose a cover photo first.');msg('Loading text recognition. The first download may take a moment…');
+  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  const worker=await Tesseract.createWorker(getVal('lang'));try{
+    const result=await worker.recognize(largePhoto), lines=result.data.text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,35);$('lines').replaceChildren();
+    for(const line of lines){const wrap=el('div','');wrap.className='card';wrap.append(el('p',line));for(const [id,label] of [['title','Use as title'],['author','Use as author']]){const b=el('button',label);b.type='button';b.onclick=()=>$(id).value=line;wrap.append(b)}$('lines').append(wrap)}
+    msg(lines.length?'Choose the title and author below. You can edit both before saving.':'No text found. Enter the book details manually.');
+  }finally{await worker.terminate()}
+});
+msg('Loading the shared shelf…');task(async()=>{await refresh();msg('')})();
+</script></body></html>

@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Library Desk</title>
+<style>*{box-sizing:border-box}body{background:#f4f6f2;color:#183b30;font:17px/1.5 system-ui,sans-serif;margin:0}main{max-width:32rem;margin:clamp(2rem,12vh,7rem) auto;padding:2rem;border-top:5px solid #245341}h1{font:500 clamp(2.8rem,9vw,4.3rem)/1.1 Georgia,serif;letter-spacing:-.04em;margin:.6rem 0 1rem}form{padding:1.5rem;background:white;border:1px solid #cfdbd4;border-radius:.6rem}label,input,button{display:block;width:100%;font:inherit}input,button{border-radius:.4rem;padding:.7rem}input{border:1px solid #809a89;margin:.25rem 0 1rem}button{background:#234f3e;color:white;border:0;cursor:pointer}small{color:#496354}</style></head>
+<body><main><h1>Library Desk</h1><p>Enter your library ID to open its shared shelf.</p><form id="entry"><label for="library">Library ID</label><input id="library" name="library" required maxlength="48" autocapitalize="none" spellcheck="false" placeholder="e.g. chinese-lab"><button>Continue to sign in</button></form><p><button type="button" id="register">Create a library</button></p><p id="status" role="status"></p></main><script src="./config.js"></script><script>
+function go(e,route){
+  e.preventDefault();
+  try{
+    const backend=new URL(window.LIBRARY_DESK_ORIGIN);
+    if(backend.protocol!=='https:')throw Error();
+    const next=new URL(route,backend.origin);
+    next.searchParams.set('library',document.querySelector('#library').value.trim().toLowerCase());
+    location.assign(next.href);
+  }catch{document.querySelector('#status').textContent='The library administrator still needs to connect the sign-in server.'}
+};
+document.querySelector('form').onsubmit=e=>go(e,'/login');
+document.querySelector('#register').onclick=e=>go(e,'/register');
+</script></body></html>
